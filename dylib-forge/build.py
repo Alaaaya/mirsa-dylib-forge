@@ -15,7 +15,7 @@ try:
     import urllib.request
     url=os.environ["SOURCE_URL"]
     if not url.startswith("https://"): raise ValueError("HTTPS source URL required")
-    with urllib.request.urlopen(url,timeout=30) as response: encrypted=response.read(512100)
+    with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"MirsaForge/1.0"}),timeout=30) as response: encrypted=response.read(512100)
     code=cipher.decrypt(encrypted[:12],encrypted[12:],("source:"+job).encode())
     if not 0<len(code)<=512000: raise ValueError("source size")
     lang=os.environ["LANGUAGE"]

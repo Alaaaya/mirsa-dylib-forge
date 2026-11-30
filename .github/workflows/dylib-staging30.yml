@@ -24,6 +24,13 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
+      - name: Mask encrypted source capability
+        run: |
+          python3 - <<'PYCODE'
+          import os,json
+          event=json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          print("::add-mask::"+event["inputs"]["source_url"])
+          PYCODE
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
