@@ -29,9 +29,20 @@ try:
     theos=str(pathlib.Path(os.environ["RUNNER_TEMP"])/"theos")
     profile=root/"build.sb"
     # deny default, no network, no keychain, no home/checkout/credentials reads.
-    reads=["/System","/usr","/bin","/sbin","/Library/Developer",dev,"/private/var/db","/private/etc","/dev/null","/dev/zero","/dev/random","/dev/urandom","/dev/autofs_nowait",str(root),theos]
+    reads=["/System","/usr","/bin","/sbin","/Library/Developer",dev,str(pathlib.Path(dev).parent/"SharedFrameworks"),"/private/var/db","/private/etc","/dev/null","/dev/zero","/dev/random","/dev/urandom","/dev/autofs_nowait",str(root),theos]
     profile.write_text('(version 1)(deny default)(allow file-read* (literal "/"))(allow file-map-executable)(allow process-info* (target self))(allow signal (target self))(allow mach-register)(allow mach-priv-host-port)(allow ipc-posix-shm)(allow ipc-posix-sem)(allow process-fork)(allow process-exec)(allow sysctl-read)(allow mach-lookup)(allow file-read-metadata)(allow file-read* '+ ' '.join('(subpath '+json.dumps(p)+')' for p in reads)+')(allow file-write* (subpath '+json.dumps(str(root))+')(literal "/dev/null"))')
     def isolated(args): run(["/usr/bin/sandbox-exec","-f",str(profile)]+args)
+    # Fail closed if startup or isolation is broken. Only trusted canary code runs.
+    isolated(["/usr/bin/true"])
+    probeenv={"PATH":"/usr/bin:/bin","HOME":str(root),"TMPDIR":str(root)}
+    sentinel=root.parent/"forge-denied-canary"
+    sentinel.write_text("private-canary")
+    denied=subprocess.run(["/usr/bin/sandbox-exec","-f",str(profile),"/bin/cat",str(sentinel)],capture_output=True,timeout=5,env=probeenv)
+    sentinel.unlink()
+    if denied.returncode==0: raise RuntimeError("sandbox file isolation failed")
+    network=subprocess.run(["/usr/bin/sandbox-exec","-f",str(profile),"/usr/bin/perl","-MIO::Socket::INET","-e",'my $s=IO::Socket::INET->new(PeerAddr=>"1.1.1.1",PeerPort=>443,Proto=>"tcp",Timeout=>2);exit($s?0:1)'],capture_output=True,timeout=6,env=probeenv)
+    if network.returncode==0: raise RuntimeError("sandbox network isolation failed")
+    log.write("Sandbox startup, denied private-file read and denied network-connect canaries passed.\n")
     ext={"logos":"xm","objc":"m","swift":"swift","c":"c"}[lang]
     source=root/("Source."+ext); source.write_bytes(code)
     if lang=="logos":
