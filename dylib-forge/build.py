@@ -29,8 +29,8 @@ try:
     theos=str(pathlib.Path(os.environ["RUNNER_TEMP"])/"theos")
     profile=root/"build.sb"
     # deny default, no network, no keychain, no home/checkout/credentials reads.
-    reads=["/System","/usr","/bin","/sbin","/Library/Developer",dev,"/private/var/db","/dev/null","/dev/urandom",str(root),theos]
-    profile.write_text('(version 1)(deny default)(allow process-fork)(allow process-exec)(allow sysctl-read)(allow mach-lookup)(allow file-read-metadata)(allow file-read* '+ ' '.join('(subpath '+json.dumps(p)+')' for p in reads)+')(allow file-write* (subpath '+json.dumps(str(root))+')(literal "/dev/null"))')
+    reads=["/System","/usr","/bin","/sbin","/Library/Developer",dev,"/private/var/db","/private/etc","/dev/null","/dev/zero","/dev/random","/dev/urandom","/dev/autofs_nowait",str(root),theos]
+    profile.write_text('(version 1)(deny default)(allow file-read* (literal "/"))(allow file-map-executable)(allow process-info* (target self))(allow signal (target self))(allow mach-register)(allow mach-priv-host-port)(allow ipc-posix-shm)(allow ipc-posix-sem)(allow process-fork)(allow process-exec)(allow sysctl-read)(allow mach-lookup)(allow file-read-metadata)(allow file-read* '+ ' '.join('(subpath '+json.dumps(p)+')' for p in reads)+')(allow file-write* (subpath '+json.dumps(str(root))+')(literal "/dev/null"))')
     def isolated(args): run(["/usr/bin/sandbox-exec","-f",str(profile)]+args)
     ext={"logos":"xm","objc":"m","swift":"swift","c":"c"}[lang]
     source=root/("Source."+ext); source.write_bytes(code)
