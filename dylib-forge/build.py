@@ -56,7 +56,7 @@ try:
         dest=root/(arch+".dylib")
         common=["-isysroot",sdk,"-arch",arch,"-miphoneos-version-min="+target]
         if lang=="swift":
-            args=[dev+"/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc","-sdk",sdk,"-target",arch+"-apple-ios"+target,"-emit-library","-module-name","MirsaUserLibrary",str(source),"-o",str(dest)]
+            args=[dev+"/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc","-sdk",sdk,"-target",arch+"-apple-ios"+target,"-emit-library","-module-cache-path",str(root/"ModuleCache"),"-Xlinker","-install_name","-Xlinker","@rpath/MirsaUserLibrary.dylib","-module-name","MirsaUserLibrary",str(source),"-o",str(dest)]
         else:
             args=[dev+"/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++" if lang=="logos" else dev+"/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",*common,"-dynamiclib",str(source),"-o",str(dest),"-I"+theos+"/vendor/include","-I"+theos+"/include","-framework","Foundation","-framework","UIKit","-Wl,-install_name,@rpath/MirsaUserLibrary.dylib"]
         isolated(args); dylibs.append(str(dest))
