@@ -1,0 +1,54 @@
+name: Mirsa encrypted dylib compiler
+run-name: dylib-${{ inputs.job_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        required: true
+        type: string
+      source_url:
+        required: true
+        type: string
+      language:
+        required: true
+        type: choice
+        options: [logos, objc, swift, c]
+      deployment_target:
+        type: string
+        default: '15.0'
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'Alaaaya/mirsa-dylib-forge' && github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Trusted toolchain preparation (before source decryption)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/forge-python"
+          "$RUNNER_TEMP/forge-python/bin/pip" install --quiet cryptography==46.0.5
+          git clone --quiet https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          git -C "$RUNNER_TEMP/theos" checkout --quiet 8167f59de02fd32cf45b16bfcb1330dfa5c9974c
+          git -C "$RUNNER_TEMP/theos" submodule update --init --recursive --quiet
+      - name: Decrypt, sandbox compile, encrypt all results
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+          JOB_ID: ${{ inputs.job_id }}
+          LANGUAGE: ${{ inputs.language }}
+          DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
+          FORGE_AES_KEY: ${{ secrets.FORGE_AES_KEY }}
+        run: '"$RUNNER_TEMP/forge-python/bin/python" dylib-forge/build.py'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: encrypted-result
+          path: encrypted-result/result.enc
+          retention-days: 1
+          if-no-files-found: ignore
+      - name: Remove ephemeral plaintext and encrypted build files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/mirsa-dylib" encrypted-result

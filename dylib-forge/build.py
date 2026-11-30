@@ -1,0 +1,72 @@
+"""Trusted driver. User input is data only; never shell, makefile, plugins or executable."""
+import os, json, re, subprocess, pathlib, sys, hashlib, base64, io, zipfile
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+cipher=AESGCM(base64.b64decode(os.environ.pop("FORGE_AES_KEY"),validate=True))
+job=os.environ["JOB_ID"]
+if not re.fullmatch(r"[a-f0-9]{32}",job): raise ValueError("invalid job")
+root=pathlib.Path(os.environ["RUNNER_TEMP"])/"mirsa-dylib"
+root.mkdir(exist_ok=True)
+out=root/"private-result"; out.mkdir(exist_ok=True)
+log=open(out/"build.log","w",buffering=1)
+def run(args):
+    log.write("$ "+repr(args)+"\n")
+    subprocess.run(args,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180,env={"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HOME":str(root),"TMPDIR":str(root)})
+try:
+    import urllib.request
+    url=os.environ["SOURCE_URL"]
+    if not url.startswith("https://"): raise ValueError("HTTPS source URL required")
+    with urllib.request.urlopen(url,timeout=30) as response: encrypted=response.read(512100)
+    code=cipher.decrypt(encrypted[:12],encrypted[12:],("source:"+job).encode())
+    if not 0<len(code)<=512000: raise ValueError("source size")
+    lang=os.environ["LANGUAGE"]
+    if lang not in ("logos","objc","swift","c"): raise ValueError("language")
+    target=os.environ.get("DEPLOYMENT_TARGET","15.0")
+    if not re.fullmatch(r"(1[3-9]|2[0-9])\.[0-9]",target): raise ValueError("deployment target must be 13.0 through 29.9")
+    text=code.decode("utf8")
+    if "#externalMacro" in text or "#plugin" in text: raise ValueError("compiler plugins are not supported")
+    sdk=subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-path"],text=True).strip()
+    dev=subprocess.check_output(["xcode-select","-p"],text=True).strip()
+    theos=str(pathlib.Path(os.environ["RUNNER_TEMP"])/"theos")
+    profile=root/"build.sb"
+    # deny default, no network, no keychain, no home/checkout/credentials reads.
+    reads=["/System","/usr","/bin","/sbin","/Library/Developer",dev,"/private/var/db","/dev/null","/dev/urandom",str(root),theos]
+    profile.write_text('(version 1)(deny default)(allow process-fork)(allow process-exec)(allow sysctl-read)(allow mach-lookup)(allow file-read-metadata)(allow file-read* '+ ' '.join('(subpath '+json.dumps(p)+')' for p in reads)+')(allow file-write* (subpath '+json.dumps(str(root))+')(literal "/dev/null"))')
+    def isolated(args): run(["/usr/bin/sandbox-exec","-f",str(profile)]+args)
+    ext={"logos":"xm","objc":"m","swift":"swift","c":"c"}[lang]
+    source=root/("Source."+ext); source.write_bytes(code)
+    if lang=="logos":
+        generated=root/"Source.mm"
+        # Logos stdout goes to a file, subprocess itself still sandboxed.
+        with open(generated,"wb") as f:
+            subprocess.run(["/usr/bin/sandbox-exec","-f",str(profile),"/usr/bin/perl",theos+"/bin/logos.pl","-c","generator=internal",str(source)],stdout=f,stderr=log,check=True,timeout=60,env={"PATH":"/usr/bin:/bin","HOME":str(root),"THEOS":theos})
+        source=generated
+    dylibs=[]
+    for arch in ("arm64","arm64e"):
+        dest=root/(arch+".dylib")
+        common=["-isysroot",sdk,"-arch",arch,"-miphoneos-version-min="+target]
+        if lang=="swift":
+            args=[dev+"/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc","-sdk",sdk,"-target",arch+"-apple-ios"+target,"-emit-library","-module-name","MirsaUserLibrary",str(source),"-o",str(dest)]
+        else:
+            args=[dev+"/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++" if lang=="logos" else dev+"/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",*common,"-dynamiclib",str(source),"-o",str(dest),"-I"+theos+"/vendor/include","-I"+theos+"/include","-framework","Foundation","-framework","UIKit","-Wl,-install_name,@rpath/MirsaUserLibrary.dylib"]
+        isolated(args); dylibs.append(str(dest))
+    fat=root/"MirsaUserLibrary.dylib"
+    run(["/usr/bin/lipo","-create",*dylibs,"-output",str(fat)])
+    run(["/usr/bin/codesign","-s","-","--force",str(fat)])
+    run(["/usr/bin/lipo","-info",str(fat)])
+    import shutil
+    shutil.copyfile(fat,out/"MirsaUserLibrary.dylib")
+    data=fat.read_bytes()
+    result={"status":"ready","sha256":hashlib.sha256(data).hexdigest(),"size":len(data),"architectures":["arm64","arm64e"]}
+except Exception as e:
+    log.write("\nBUILD FAILED "+str(e)+"\n")
+    result={"status":"failed","error":str(e)}
+(out/"result.json").write_text(json.dumps(result))
+log.close()
+buffer=io.BytesIO()
+with zipfile.ZipFile(buffer,"w",zipfile.ZIP_DEFLATED) as z:
+    for file in out.iterdir(): z.write(file,file.name)
+nonce=os.urandom(12)
+public=pathlib.Path("encrypted-result"); public.mkdir(exist_ok=True)
+(public/"result.enc").write_bytes(nonce+cipher.encrypt(nonce,buffer.getvalue(),("result:"+job).encode()))
+# Do not write diagnostics, source, names, hashes or compiler output to public stdout.
+sys.exit(0 if result["status"]=="ready" else 1)
