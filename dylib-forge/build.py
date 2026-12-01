@@ -1,5 +1,6 @@
 """Trusted driver. User input is data only; never shell, makefile, plugins or executable."""
 import os, json, re, subprocess, pathlib, sys, hashlib, base64, io, zipfile
+import urllib.request
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 cipher=AESGCM(base64.b64decode(os.environ.pop("FORGE_AES_KEY"),validate=True))
 job=os.environ["JOB_ID"]
@@ -11,10 +12,21 @@ log=open(out/"build.log","w",buffering=1)
 def run(args):
     log.write("$ "+repr(args)+"\n")
     subprocess.run(args,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180,env={"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HOME":str(root),"TMPDIR":str(root)})
+def report_stage(stage):
+    # Live stage ping to the staging server. Fail-open by design: a dead
+    # server or a network hiccup must never fail the build.
+    try:
+        url = os.environ.get("STAGE_URL")
+        if not url: return
+        req = urllib.request.Request(url, data=json.dumps({"job_id": job, "stage": stage}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=5).read()
+    except Exception:
+        pass
 try:
-    import urllib.request
     url=os.environ["SOURCE_URL"]
     if not url.startswith("https://"): raise ValueError("HTTPS source URL required")
+    report_stage("decrypt")
     with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"MirsaForge/1.0"}),timeout=30) as response: encrypted=response.read(512100)
     code=cipher.decrypt(encrypted[:12],encrypted[12:],("source:"+job).encode())
     if not 0<len(code)<=512000: raise ValueError("source size")
@@ -45,6 +57,7 @@ try:
     log.write("Sandbox startup, denied private-file read and denied network-connect canaries passed.\n")
     ext={"logos":"xm","objc":"m","swift":"swift","c":"c"}[lang]
     source=root/("Source."+ext); source.write_bytes(code)
+    report_stage("assemble")
     if lang=="logos":
         generated=root/"Source.mm"
         # Logos stdout goes to a file, subprocess itself still sandboxed.
@@ -66,6 +79,7 @@ try:
     run(["/usr/bin/lipo","-create",*dylibs,"-output",str(fat)])
     run(["/usr/bin/codesign","-s","-","--force",str(fat)])
     run(["/usr/bin/lipo","-info",str(fat)])
+    report_stage("encrypt_upload")
     import shutil
     shutil.copyfile(fat,out/"MirsaUserLibrary.dylib")
     data=fat.read_bytes()
