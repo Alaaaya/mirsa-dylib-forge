@@ -48,6 +48,7 @@ jobs:
           LANGUAGE: ${{ inputs.language }}
           DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
           FORGE_AES_KEY: ${{ secrets.FORGE_AES_KEY }}
+          STAGE_URL: https://brusquely-shamefully-weighty-woodcock.kitten.space/dylib_stage
         run: '"$RUNNER_TEMP/forge-python/bin/python" dylib-forge/build.py'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
